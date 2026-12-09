@@ -10,6 +10,12 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  define: {
+    // 页面全部使用 <script setup>，不需要 Options API 与 devtools 运行时。
+    __VUE_OPTIONS_API__: false,
+    __VUE_PROD_DEVTOOLS__: false,
+    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false,
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -20,6 +26,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     rollupOptions: { input: { app: 'index.html', desk: 'desk.html' } },
+    // 首屏只带共享页面与当前模块，跨模块分析与各领域模块按需加载。
+    chunkSizeWarningLimit: 700,
     sourcemap: false,
   },
 })

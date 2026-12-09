@@ -18,6 +18,7 @@
 
 import { listRows, allRows, saveRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import { closedRoundOf, reviewBoundaries, withdrawalOf } from '@/domain/review-workflow'
 
 /* ------------------------------------------------------------------ */
 /* 类型定义                                                           */
@@ -224,21 +225,30 @@ export function flowBoundaryReviewCheck(): CrossModuleOutput[] {
   const outputs: CrossModuleOutput[] = []
 
   for (const review of reviews) {
-    // 审查结论与相邻宗地关联
-    const relatedBoundaries = boundaries.filter(b =>
-      String(review['图幅编号']).includes(String(b['登记编号']).replace('BOUN-', '')) ||
-      String(review['审查结论']).includes(String(b['相邻宗地']))
-    )
+    // 通过说明只能引用实际办结的一轮；退回留档单独标出，且没有通过资格。
+    const closed = closedRoundOf(review)
+    const withdrawn = withdrawalOf(review)
+    const relevantIds = closed
+      ? closed.evidence.map((item) => item.id)
+      : withdrawn
+        ? withdrawn.evidence.map((item) => item.id)
+        : null
+    const relatedBoundaries = relevantIds
+      ? boundaries.filter((b) => relevantIds.includes(Number(b.id)))
+      : reviewBoundaries(review)
     if (relatedBoundaries.length > 0) {
       const lengths = relatedBoundaries.map(b => String(b['边长距离']))
+      const isReturned = !closed && String(review.status) === '已撤回'
       outputs.push({
         sourceModule: 'boundary',
         sourceId: Number(relatedBoundaries[0].id),
         sourceField: '边长距离',
         targetModule: 'review',
         targetId: Number(review.id),
-        summary: `审查图幅 ${review['图幅编号']}，核对界址 ${relatedBoundaries.length} 条，边长: ${lengths.join(', ')}m，结论: ${review['审查结论']}`,
-        status: 'linked',
+        summary: isReturned
+          ? `审查图幅 ${review['图幅编号']} 原轮退回，发现边长差异: ${withdrawn?.differences.map((d) => `${d.from}m 与 ${d.to}m 差 ${d.diff}m`).join('；') || lengths.join(', ')}m；退回结果没有通过资格`
+          : `审查图幅 ${review['图幅编号']}，核对界址 ${relatedBoundaries.length} 条，边长: ${lengths.join(', ')}m，结论: ${review['审查结论']}`,
+        status: isReturned ? 'pending' : 'linked',
       })
     } else {
       outputs.push({

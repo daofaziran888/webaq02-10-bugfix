@@ -40,30 +40,5 @@ export {
 
 export { executeAllFlows, crossModuleStats, ALL_FLOWS } from './cross-module'
 export type { CrossModuleFlow, CrossModuleOutput } from './cross-module'
-
-const DOMAINS = {
-  zone,
-  control,
-  leveling,
-  traverse,
-  detail,
-  sketch,
-  gnss,
-  photo,
-  instrument,
-  monument,
-  transform,
-  boundary,
-  review,
-  report,
-  archive,
-  calc,
-  metadata,
-  handover,
-}
-
-export function domainFor(key: string) {
-  const domain = DOMAINS[key as keyof typeof DOMAINS]
-  if (!domain) throw new Error(`没有登记名为 ${key} 的本地领域模块`)
-  return domain
-}
+export { domainFor } from './registry'
+export type { DomainModule } from './registry'

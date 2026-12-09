@@ -1,5 +1,7 @@
 import type { EntryRow } from '@/data/types'
 import { listRows } from '@/data/local-store'
+import type * as ReviewWorkflow from './review-workflow'
+import { reviewWorkflowForModule } from './review-registry'
 
 export const MODULE = 'review'
 export const ENTITY = '内业审查'
@@ -41,14 +43,31 @@ export function reviewConclusionStats(): Record<string, number> {
   return stats
 }
 
-/** 按图幅编号查找关联的界址记录 */
+/**
+ * 按图幅编号查找关联的界址记录（退回后优先返回本轮实际受理的材料）。
+ * 台账按需加载，避免审查模块本身把整份流转实现带进首屏脚本。
+ */
 export function reviewLinkedBoundaries(reviewId: number): EntryRow[] {
   const review = listRows('review').find(r => Number(r.id) === reviewId)
   if (!review) return []
-  const boundaries = listRows('boundary')
-  return boundaries.filter(b =>
-    String(review['图幅编号']).includes(String(b['登记编号']).replace('BOUN-', ''))
-  )
+  // 已办结轮次只可能在运行时出现；没有台账时退回原有关联口径。
+  const workflow = reviewWorkflowForModule()
+  if (!workflow) {
+    return listRows('boundary').filter((b) =>
+      String(review['图幅编号']).includes(String(b['登记编号']).replace('BOUN-', '')),
+    )
+  }
+  const closed = workflow.closedRoundOf(review)
+  if (closed) {
+    const ids = closed.evidence.map((item) => item.id)
+    return listRows('boundary').filter((b) => ids.includes(Number(b.id)))
+  }
+  const withdrawal = workflow?.withdrawalOf(review)
+  if (withdrawal) {
+    const ids = withdrawal.evidence.map((item) => item.id)
+    return listRows('boundary').filter((b) => ids.includes(Number(b.id)))
+  }
+  return workflow?.reviewBoundaries(review) ?? []
 }
 
 /** 按审查人员统计工作量 */

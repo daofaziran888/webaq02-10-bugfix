@@ -86,6 +86,38 @@
       </form>
     </div>
 
+    <details
+      v-if="meta.key === 'review' && hasReviewFlowRecords"
+      class="cross-module-panel workflow-section"
+      data-testid="review-workflow"
+      :open="showReviewFlow"
+    >
+      <summary class="cross-module-toggle" @click.prevent="toggleReviewFlow">
+        退回与补正留档（{{ rows.length }} 条审查记录）
+        <span class="toggle-indicator">{{ showReviewFlow ? '收起材料' : '展开材料' }}</span>
+      </summary>
+      <div v-if="showReviewFlow" class="cross-module-body">
+        <ReviewFlowPanel v-if="reviewFlowDetails.length" :details="reviewFlowDetails" @changed="reloadAfterAdopt" />
+        <p v-else class="empty-state">正在读取受理台账…</p>
+      </div>
+    </details>
+
+    <details
+      v-if="meta.key === 'report' && hasReportBasisRecords"
+      class="cross-module-panel workflow-section"
+      data-testid="report-workflow"
+      :open="showReportFlow"
+    >
+      <summary class="cross-module-toggle" @click.prevent="toggleReportFlow">
+        报告采用的审查依据（{{ rows.length }} 份报告）
+        <span class="toggle-indicator">{{ showReportFlow ? '收起材料' : '展开材料' }}</span>
+      </summary>
+      <div v-if="showReportFlow" class="cross-module-body">
+        <ReportBasisPanel v-if="reportFlowDetails.length" :details="reportFlowDetails" />
+        <p v-else class="empty-state">正在读取审查依据…</p>
+      </div>
+    </details>
+
     <details class="cross-module-panel" data-testid="cross-module-panel" :open="showCrossModule">
       <summary class="cross-module-toggle" @click.prevent="toggleCrossModule">
         跨模块数据流分析（{{ relevantFlows.length }} 组关联）
@@ -129,7 +161,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 
 import {
   createEntry,
@@ -139,8 +171,11 @@ import {
   runAction as applyAction,
 } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
-import { executeAllFlows } from '@/domain/cross-module'
 import type { CrossModuleFlow } from '@/domain/cross-module'
+import type { ReportBasisDetail, ReviewDetail } from './reviewDetail'
+
+const ReviewFlowPanel = defineAsyncComponent(() => import('./ReviewFlowPanel.vue'))
+const ReportBasisPanel = defineAsyncComponent(() => import('./ReportBasisPanel.vue'))
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -171,9 +206,65 @@ const statusSummary = computed(() =>
 
 // ----- 跨模块数据流面板 -----
 const allFlows = ref<CrossModuleFlow[]>([])
+const crossModuleLoading = ref(false)
 
-function refreshCrossModule() {
-  allFlows.value = executeAllFlows()
+async function refreshCrossModule() {
+  if (crossModuleLoading.value) return
+  crossModuleLoading.value = true
+  try {
+    // 分析面板按需加载：未展开「材料」前不把跨模块计算与各模块领域逻辑打进首屏脚本。
+    const { executeAllFlows } = await import('@/domain/cross-module')
+    allFlows.value = executeAllFlows()
+  } finally {
+    crossModuleLoading.value = false
+  }
+}
+
+// ----- 审查 / 报告流转核对面板 -----
+const reviewFlowDetails = ref<ReviewDetail[]>([])
+const reportFlowDetails = ref<ReportBasisDetail[]>([])
+
+// 流转核对面板：只有进入内业审查/测绘报告且相关记录确实存在时才按需加载，
+// 首屏脚本不携带台账实现，也不展开任何材料明细。
+const hasReviewFlowRecords = computed(() =>
+  meta.key === 'review' &&
+  rows.value.some(
+    (row) =>
+      ['已撤回', '待确认'].includes(String(row.status)) ||
+      row.abnormal ||
+      !!row['最终回执'],
+  ),
+)
+const hasReportBasisRecords = computed(() => meta.key === 'report' && rows.value.length > 0)
+const showReviewFlow = ref(false)
+const showReportFlow = ref(false)
+
+async function refreshWorkflowDetails() {
+  if (meta.key === 'review' && hasReviewFlowRecords.value && showReviewFlow.value) {
+    const { loadReviewWorkflow } = await import('@/domain/review-registry')
+    await loadReviewWorkflow()
+    const { reviewDetails } = await import('./reviewDetail')
+    reviewFlowDetails.value = reviewDetails(rows.value)
+  } else if (meta.key === 'report' && hasReportBasisRecords.value && showReportFlow.value) {
+    const { loadReviewWorkflow } = await import('@/domain/review-registry')
+    await loadReviewWorkflow()
+    const { reportDetails } = await import('./reviewDetail')
+    reportFlowDetails.value = reportDetails(rows.value)
+  }
+}
+
+function toggleReviewFlow() {
+  showReviewFlow.value = !showReviewFlow.value
+  if (showReviewFlow.value && !reviewFlowDetails.value.length) {
+    void refreshWorkflowDetails()
+  }
+}
+
+function toggleReportFlow() {
+  showReportFlow.value = !showReportFlow.value
+  if (showReportFlow.value && !reportFlowDetails.value.length) {
+    void refreshWorkflowDetails()
+  }
 }
 
 const relevantFlows = computed(() => {
@@ -192,7 +283,7 @@ const relevantFlows = computed(() => {
 function toggleCrossModule() {
   showCrossModule.value = !showCrossModule.value
   if (showCrossModule.value && allFlows.value.length === 0) {
-    refreshCrossModule()
+    void refreshCrossModule()
   }
 }
 // ---------------------------
@@ -232,6 +323,11 @@ async function submitCreate() {
   }
 }
 
+async function reloadAfterAdopt() {
+  await reload()
+  await refreshWorkflowDetails()
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
@@ -252,6 +348,7 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    await refreshWorkflowDetails()
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
